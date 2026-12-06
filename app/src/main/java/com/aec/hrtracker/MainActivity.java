@@ -81,12 +81,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            + "<button onclick=\"location.href='" + AppConfig.WEB_APP_URL + "'\" style='background:#0284c7;color:#fff;border:none;padding:12px 24px;border-radius:10px;font-size:16px;font-weight:bold;'>تلاش مجدد</button>"
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) {
                     String offlineHtml = "<!DOCTYPE html><html lang='fa' dir='rtl'><body style='font-family:sans-serif;text-align:center;padding:48px 20px;background:#f1f5f9;color:#0f172a;'>"
                             + "<h2>عدم دسترسی به اینترنت</h2>"
                             + "<p style='color:#475569;margin:14px 0 24px;'>لطفاً اینترنت گوشی را بررسی کنید. (ثبت موقعیت آفلاین همچنان در حافظه گوشی ذخیره می‌شود)</p>"
-                            + "<button onclick="location.href='" + AppConfig.WEB_APP_URL + "'" style='background:#0284c7;color:#fff;border:none;padding:12px 24px;border-radius:10px;font-size:16px;font-weight:bold;'>تلاش مجدد</button>"
+                            + "<a href='" + AppConfig.WEB_APP_URL + "' style='display:inline-block;text-decoration:none;background:#0284c7;color:#fff;padding:12px 24px;border-radius:10px;font-size:16px;font-weight:bold;'>تلاش مجدد</a>"
                             + "</body></html>";
                     view.loadDataWithBaseURL(null, offlineHtml, "text/html", "utf-8", null);
                 }
@@ -144,7 +144,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Step 2: Background location ("Allow all the time")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !hasBackgroundLocation()) {
             new AlertDialog.Builder(this)
                 .setTitle("مجوز موقعیت مکانی ۲۴ ساعته")
@@ -161,7 +160,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Step 3: Battery optimization exemption
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isBatteryOptimizationIgnored()) {
             try {
                 Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
