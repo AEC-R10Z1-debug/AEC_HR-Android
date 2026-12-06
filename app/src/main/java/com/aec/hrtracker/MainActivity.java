@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            + "<button onclick=\"location.href='" + AppConfig.WEB_APP_URL + "'\" style='background:#0284c7;color:#fff;border:none;padding:12px 24px;border-radius:10px;font-size:16px;font-weight:bold;'>تلاش مجدد</button>"
                 if (request.isForMainFrame()) {
                     String offlineHtml = "<!DOCTYPE html><html lang='fa' dir='rtl'><body style='font-family:sans-serif;text-align:center;padding:48px 20px;background:#f1f5f9;color:#0f172a;'>"
                             + "<h2>عدم دسترسی به اینترنت</h2>"
