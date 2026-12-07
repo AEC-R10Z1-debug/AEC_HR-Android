@@ -161,10 +161,10 @@ public class TrackingService extends Service implements LocationListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "سرویس ثبت تردد AEC",
+                "اطلاع‌رسانی سامانه AEC",
                 NotificationManager.IMPORTANCE_LOW
             );
-            ch.setDescription("فعال‌سازی ثبت ۲۴ ساعته مسیر تردد پرسنل روان ارتباط عصر");
+            ch.setDescription("دریافت آنی اطلاعیه‌ها و وضعیت درخواست‌های پرسنلی");
             ch.setShowBadge(false);
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
@@ -180,8 +180,8 @@ public class TrackingService extends Service implements LocationListener {
         PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, piFlags);
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("سامانه پرسنلی AEC")
-            .setContentText("ثبت ۲۴ ساعته موقعیت و تردد فعال است")
+            .setContentTitle("سامانه خدمات پرسنلی AEC")
+            .setContentText("متصل به سامانه خدمات و اطلاعیه‌های شرکت")
             .setSmallIcon(R.drawable.ic_stat_location)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -197,203 +197,4 @@ public class TrackingService extends Service implements LocationListener {
                 locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 60_000L, 40f, this, Looper.getMainLooper());
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 120_000L, 80f, this, Looper.getMainLooper());
-            }
-        } catch (SecurityException | IllegalArgumentException ignored) {}
-    }
-
-    private void stopLocationUpdates() {
-        if (locationManager != null) {
-            try {
-                locationManager.removeUpdates(this);
-            } catch (Exception ignored) {}
-        }
-        if (heartbeatHandler != null) {
-            heartbeatHandler.removeCallbacks(heartbeatTask);
-        }
-    }
-
-    private Location getBestLastKnownLocation() {
-        if (locationManager == null || !hasLocationPermission()) return null;
-        Location best = null;
-        try {
-            List<String> providers = locationManager.getProviders(true);
-            for (String p : providers) {
-                Location l = locationManager.getLastKnownLocation(p);
-                if (l == null) continue;
-                if (best == null || l.getTime() > best.getTime() + 60_000L
-                        || (Math.abs(l.getTime() - best.getTime()) <= 60_000L && l.getAccuracy() < best.getAccuracy())) {
-                    best = l;
-                }
-            }
-        } catch (SecurityException ignored) {}
-        return best;
-    }
-
-    @Override
-    public void onLocationChanged(Location location) {
-        if (location != null) {
-            maybeRecordAndFlush(location, false);
-        }
-    }
-
-    @Override
-    public void onStatusChanged(String provider, int status, Bundle extras) {}
-
-    @Override
-    public void onProviderEnabled(String provider) {
-        startLocationUpdates();
-    }
-
-    @Override
-    public void onProviderDisabled(String provider) {}
-
-    private void maybeRecordAndFlush(Location loc, boolean force) {
-        if (loc == null) return;
-        if (loc.getLatitude() == 0.0 && loc.getLongitude() == 0.0) return;
-        if (!force && loc.hasAccuracy() && loc.getAccuracy() > MAX_ACCEPTABLE_ACCURACY_M) return;
-
-        long now = System.currentTimeMillis();
-        long elapsed = now - lastRecordedTimeMs;
-        float dist = (lastRecordedLocation != null) ? loc.distanceTo(lastRecordedLocation) : Float.MAX_VALUE;
-
-        boolean shouldRecord = force
-                || lastRecordedLocation == null
-                || (dist >= MIN_MOVING_DISTANCE_M && elapsed >= MIN_MOVING_INTERVAL_MS)
-                || (elapsed >= STATIONARY_HEARTBEAT_MS);
-
-        if (shouldRecord) {
-            SharedPreferences prefs = getSharedPreferences(AppConfig.PREFS_NAME, MODE_PRIVATE);
-            String empCode = prefs.getString(AppConfig.KEY_EMP_CODE, "");
-            String empName = prefs.getString(AppConfig.KEY_EMP_NAME, "");
-            if (empCode.isEmpty()) return;
-
-            String isoNow = nowIsoUtc();
-            int battery = getBatteryPercent();
-            float accuracy = loc.hasAccuracy() ? loc.getAccuracy() : 0f;
-            float speed = loc.hasSpeed() ? loc.getSpeed() : 0f;
-
-            offlineQueue.enqueue(empCode, empName, loc.getLatitude(), loc.getLongitude(), accuracy, speed, battery, isoNow);
-            lastRecordedLocation = new Location(loc);
-            lastRecordedTimeMs = now;
-            triggerFlushIfNeeded(true);
-        } else {
-            triggerFlushIfNeeded(false);
-        }
-    }
-
-    private void triggerFlushIfNeeded(boolean force) {
-        long now = System.currentTimeMillis();
-        if (!force && (now - lastFlushAttemptMs < 2 * 60 * 1000L)) return;
-        if (offlineQueue.count() == 0) return;
-
-        lastFlushAttemptMs = now;
-        networkExecutor.execute(this::flushQueueToSupabase);
-    }
-
-    private void flushQueueToSupabase() {
-        while (true) {
-            List<OfflineQueue.LogItem> batch = offlineQueue.peekBatch(50);
-            if (batch.isEmpty()) return;
-
-            try {
-                JSONArray arr = new JSONArray();
-                long maxId = 0;
-                String lastIso = "";
-                for (OfflineQueue.LogItem item : batch) {
-                    JSONObject obj = new JSONObject();
-                    obj.put("emp_code", item.empCode);
-                    obj.put("emp_name", item.empName);
-                    obj.put("lat", item.lat);
-                    obj.put("lng", item.lng);
-                    obj.put("accuracy", item.accuracy);
-                    obj.put("speed", item.speed);
-                    obj.put("battery", item.battery);
-                    obj.put("recorded_at", item.recordedAt);
-                    arr.put(obj);
-                    if (item.id > maxId) maxId = item.id;
-                    lastIso = item.recordedAt;
-                }
-
-                URL url = new URL(AppConfig.SUPABASE_LOGS_URL);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                conn.setDoOutput(true);
-                // Supabase sb_publishable_ keys MUST use apikey header ONLY (no Authorization Bearer)
-                conn.setRequestProperty("apikey", AppConfig.SUPABASE_KEY);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                conn.setRequestProperty("Prefer", "return=minimal");
-
-                byte[] payload = arr.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payload);
-                }
-
-                int code = conn.getResponseCode();
-                conn.disconnect();
-
-                if (code >= 200 && code < 300) {
-                    offlineQueue.deleteUpToId(maxId);
-                    getSharedPreferences(AppConfig.PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putString(AppConfig.KEY_LAST_SENT_ISO, lastIso)
-                        .apply();
-                } else {
-                    return; // Retry later
-                }
-            } catch (Exception e) {
-                return; // Offline or timeout; keep safely in SQLite queue
-            }
-        }
-    }
-
-    private int getBatteryPercent() {
-        try {
-            Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (bat == null) return -1;
-            int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-            int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
-            if (level >= 0 && scale > 0) return (int) ((level * 100f) / scale);
-        } catch (Exception ignored) {}
-        return -1;
-    }
-
-    private String nowIsoUtc() {
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        return sdf.format(new Date());
-    }
-
-    @Override
-    public void onTaskRemoved(Intent rootIntent) {
-        SharedPreferences prefs = getSharedPreferences(AppConfig.PREFS_NAME, MODE_PRIVATE);
-        if (prefs.getBoolean(AppConfig.KEY_TRACKING_ACTIVE, false)) {
-            Intent restart = new Intent(getApplicationContext(), TrackingService.class);
-            restart.setAction(ACTION_START);
-            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ? PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE
-                    : PendingIntent.FLAG_ONE_SHOT;
-            PendingIntent pi = PendingIntent.getService(getApplicationContext(), 101, restart, flags);
-            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (am != null) {
-                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 5000, pi);
-            }
-        }
-        super.onTaskRemoved(rootIntent);
-    }
-
-    @Override
-    public void onDestroy() {
-        isRunning = false;
-        stopLocationUpdates();
-        if (networkExecutor != null) networkExecutor.shutdown();
-        super.onDestroy();
-    }
-
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
-}
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 120_0
